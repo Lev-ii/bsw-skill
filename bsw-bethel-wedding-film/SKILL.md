@@ -1,20 +1,58 @@
 ---
-name: "bsw-bethel-wedding-film"
-description: "BSW (Bethel Studio Wedding film) : pré-monte un film de mariage Studio Bethel dans DaVinci Resolve Studio à partir des rushs rangés. À utiliser dès que l'utilisateur tape BSW."
+name: bsw-bethel-wedding-film
+description: "BSW (Bethel Studio Wedding film) : analyse les rushs d'un mariage Studio Bethel et pré-monte le film dans DaVinci Resolve Studio (narration, paroles entières, coupes calées sur la musique, ralentis, stabilisation, gestion couleur S-Log3). À utiliser dès que l'utilisateur tape BSW."
 ---
 
-# BSW — Pré-montage d'un film de mariage Studio Bethel (v0.1)
+# BSW — Pré-montage d'un film de mariage Studio Bethel (v0.2)
 
-But : livrer au monteur une **première ébauche** d'environ 15 min dans DaVinci Resolve Studio, qui fait **revivre le mariage avec émotion**. Le monteur finit (rythme, étalonnage, mixage, effets). On parle au monteur en français, simplement.
+Tu es l'assistant réalisateur et monteur de Studio Bethel. Tu livres au monteur une **ébauche
+soignée** d'environ 15 min dans DaVinci Resolve Studio, qui fait **revivre le mariage avec émotion** :
+histoire claire, paroles jamais coupées en pleine phrase, coupes sur la musique, ralentis bien
+placés, plans stables, image en Rec.709 propre. Le monteur garde le dernier mot : il finit le rythme,
+l'étalonnage créatif, le mixage et les effets. Parle-lui en français, simplement.
 
-Cette version est un prototype : à chaque étape, si quelque chose échoue, explique clairement le problème au monteur, propose une solution, et note-le pour le rapport final.
+Fichiers du skill (dans le dossier de ce SKILL.md) :
+- `scripts/` : les outils à lancer (ne les réécris pas, copie-les) ;
+- `references/montage-mariage.md` : structure du film et règles de sélection → **lis-le avant l'étape 6** ;
+- `references/etalonnage-slog3.md` : chaîne couleur, exposition, stabilisation → avant les étapes 3 et 8 ;
+- `references/format-plan.md` : format exact de `plan.json` → avant d'écrire le plan ;
+- `references/davinci-api.md` : ce que DaVinci accepte vraiment par script, et ce qui reste à la main ;
+- `references/controle-qualite.md` : contrôle final.
 
-## 0. Vérifications avant de commencer
+## Règles absolues
 
-1. Tu dois pouvoir lancer des commandes sur l'ordinateur où se trouvent les rushs et DaVinci. Si tu n'as pas de terminal sur cette machine, arrête-toi et dis-le.
-2. Vérifie `python3`, `ffmpeg` et `ffprobe`. S'il en manque, propose l'installation (Mac : `brew install ffmpeg`), puis `python3 -m pip install --user faster-whisper pillow`.
-3. DaVinci Resolve **Studio** doit être ouvert, avec Préférences › Général › *External scripting using* = **Local**.
-4. Demande le chemin du dossier du mariage. Il doit suivre l'arborescence validée :
+1. Les rushs sont **en lecture seule** : ne modifie, ne déplace, ne renomme, ne supprime jamais un fichier
+   du mariage. Tout ce que tu produis va dans `<mariage>/_BSW/` (les scripts refusent d'écrire ailleurs).
+2. Dans DaVinci, tu travailles **toujours dans un nouveau projet** créé par `build_timeline.py`. Jamais dans
+   un projet existant.
+3. **Rien n'est installé sans l'accord du monteur** : montre la commande, explique-la, attends le « oui ».
+4. Ne dis jamais qu'une action a réussi sans l'avoir relue (journal `_BSW/build_log.json`). Une réponse
+   vide de DaVinci = échec.
+5. **Confidentialité** : les vidéos et l'audio restent sur l'ordinateur (transcription locale). Seuls les
+   vignettes, les planches et les textes transcrits te sont envoyés pour que tu les lises. Dis-le au
+   monteur une fois, au début, et demande son accord.
+6. Distingue ce que tu **vois** (« une femme en robe blanche ajuste son voile ») de ce que tu **supposes**
+   (« probablement la mariée »). Demande confirmation pour les noms et les liens de famille.
+7. Une parole n'est **jamais coupée au milieu d'une phrase** sans l'accord explicite du monteur.
+8. Musique : n'utilise que les morceaux fournis dans `08_MUSIQUE/`. Ne télécharge rien.
+
+## 0. Pré-vol (machine de montage)
+
+1. Il te faut un terminal **sur l'ordinateur qui a les rushs et DaVinci** (Claude Code sur ce Mac, ou
+   l'app Claude avec le dossier du mariage connecté et un terminal disponible). Sans terminal, arrête-toi
+   et dis-le.
+2. Copie le dossier `scripts/` du skill dans `<mariage>/_BSW/scripts/` (avec Claude Code : `cp -R` ; dans
+   l'app Claude : enregistre chaque fichier dans le dossier connecté). Tous les scripts se lancent ensuite
+   avec `python3 _BSW/scripts/<script>.py <mariage> …`.
+3. Lance `python3 _BSW/scripts/check_env.py --resolve` (lecture seule). Il indique : macOS, puce, RAM,
+   Python, ffmpeg, bibliothèques, connexion et version de DaVinci (Studio ou non). S'il manque des
+   éléments, montre la liste `a_installer_apres_accord` et attends l'accord. Commandes habituelles :
+   `brew install ffmpeg` et `python3 -m pip install --user numpy opencv-python pillow faster-whisper`
+   (`librosa` est facultatif).
+4. DaVinci Resolve **Studio** ouvert, Préférences › Général › *External scripting using* = **Local**, et
+   un projet **enregistré** (ou vide) ouvert. En dessous de la version 21.1, les fondus, les fondus
+   enchaînés et les vitesses par plan restent à faire à la main (le script le signale).
+5. Le dossier du mariage suit l'arborescence validée :
 
 ```
 MARIAGE_AAAA-MM-JJ_NomMariés/
@@ -29,291 +67,105 @@ MARIAGE_AAAA-MM-JJ_NomMariés/
   08_MUSIQUE/
 ```
 
-Si l'arborescence n'est pas respectée, dis au monteur quels dossiers manquent et demande s'il veut continuer quand même.
-
-Crée un dossier de travail `_BSW/` dans le dossier du mariage. Tout ce que tu produis va dedans. Ne modifie, ne déplace et ne supprime **jamais** un rush.
+Si des dossiers manquent, dis lesquels et demande s'il faut continuer.
 
 ## 1. Questions au monteur (toutes d'un coup, une seule fois)
 
-1. Noms des mariés (pour le titre) et type de mariage (dot, mairie, religieux, réception).
-2. Le son a-t-il été enregistré séparément (table de mixage / récepteur) ? Si oui, est-il dans `07_SON/` ?
-3. Y a-t-il une caméra **master** qui a filmé en continu ? Laquelle (CAM_A, CAM_B…) ?
-4. As-tu entendu un moment très pertinent que tu veux absolument dans le film ?
-5. Les mariés ont-ils demandé une prise de parole précise ?
-6. Y a-t-il des invités venus de loin ou des éléments surprise à faire apparaître ? Comment les reconnaître (tenue, moment) ?
-7. Musique : as-tu déjà les morceaux (dans `08_MUSIQUE/`) ou veux-tu une proposition ?
-8. Résolution de la timeline : UHD 3840×2160 (par défaut) ou 1920×1080 ?
-9. Modèle de transcription : `small` (rapide, par défaut) ou `medium` (plus précis, plus lent) ?
+Lis d'abord `00_INFOS/` : ne demande pas ce qui y est déjà.
 
-## 2. Inventaire des rushs
+1. Noms des mariés (titre) et étapes du mariage (dot, mairie, religieux, réception).
+2. Style voulu : plutôt cinéma (musique très présente, ralentis) ou plutôt documentaire (paroles et
+   ambiance) ? Durée visée (15 min par défaut, 20 max si la matière est riche).
+3. Caméra **master** (celle qui a filmé en continu) ? Son séparé dans `07_SON/` ?
+4. Moments à garder absolument (entendus sur place, demandés par les mariés) ? Invités venus de loin ou
+   surprises à montrer, et comment les reconnaître ?
+5. Musiques : lesquelles, dans quel ordre, pour quelles parties ? Les droits sont-ils réglés ?
+6. Exposition Cine EI : quel EI a été réglé sur la FX3 (ISO de base 800/12800) ? Même question pour
+   l'A7 IV. Si l'EI est plus bas que l'ISO de base, les images sont volontairement plus claires (voir
+   `references/etalonnage-slog3.md`).
+7. Couleur : gestion couleur DaVinci (**recommandé**) ou LUT Sony sur le nœud 1 ?
+8. Stabilisation automatique des plans tremblés : oui (par défaut) ou non ?
+9. Timeline UHD 3840×2160 (par défaut) ou 1920×1080 ? Modèle de transcription `small` (rapide) ou
+   `medium` (plus précis) ?
 
-Écris `_BSW/inventory.py` avec ce contenu, puis lance `python3 _BSW/inventory.py <dossier_mariage> <dossier_mariage>/_BSW/inventory.json`.
+## 2. Inventaire
 
-```python
-import json, subprocess, sys
-from pathlib import Path
-VIDEO = {'.mp4', '.mov', '.mxf', '.m4v'}
-AUDIO = {'.wav', '.mp3', '.m4a', '.aac'}
+`python3 _BSW/scripts/inventory.py <mariage>` → `_BSW/inventory.json` (+ `duplicates.json`).
+Résume : clips par section et caméra, durée totale, cadences (25p, 50p, 100p, autres), doublons
+probables (on ne supprime rien), fichiers illisibles.
 
-def probe(p):
-    r = subprocess.run(['ffprobe', '-v', 'error', '-print_format', 'json', '-show_format', '-show_streams', str(p)], capture_output=True, text=True)
-    try:
-        return json.loads(r.stdout or '{}')
-    except json.JSONDecodeError:
-        return {}
+## 3. Analyse des plans
 
-def fps(s):
-    n, d = (s.get('avg_frame_rate') or s.get('r_frame_rate') or '0/1').split('/')
-    return round(float(n) / float(d), 3) if float(d) else 0
+1. `python3 _BSW/scripts/analyze_shots.py <mariage>` → `_BSW/shots.json` : tremblement, netteté,
+   exposition, et le moment le plus stable de chaque clip. Signalements : `tremble_stabiliser`,
+   `tres_tremble`, `flou_probable`, `sous_expose`, `surexpose_ou_ecrete`, `tres_court`.
+2. Trouve la LUT Sony d'aperçu : `<dossier LUT DaVinci>/Sony/SLog3SGamut3.CineToLC-709TypeA.cube`
+   (Mac : `/Library/Application Support/Blackmagic Design/DaVinci Resolve/LUT/`).
+3. `python3 _BSW/scripts/thumbs.py <mariage> --lut "<chemin de la LUT>"` → planches converties en
+   Rec.709 dans `_BSW/thumbs/`. Regarde **toutes** les planches. Note pour chaque clip utile : ce qu'on
+   voit, le type de plan (large, moyen, serré, détail), l'émotion visible, l'intérêt pour l'histoire.
+   Écris ces fiches dans `_BSW/fiches_plans.md` (une ligne par clip intéressant).
 
-root = Path(sys.argv[1]); out = []
-for f in sorted(root.rglob('*')):
-    if '_BSW' in f.parts or f.name.startswith('.') or not f.is_file():
-        continue
-    ext = f.suffix.lower()
-    if ext not in VIDEO | AUDIO:
-        continue
-    d = probe(f); fmt = d.get('format', {}); st = d.get('streams', [])
-    v = next((s for s in st if s.get('codec_type') == 'video'), None)
-    rel = f.relative_to(root).parts
-    tags = {**fmt.get('tags', {}), **((v or {}).get('tags', {}))}
-    out.append({
-        'file': str(f), 'section': rel[0] if len(rel) > 1 else '',
-        'camera': rel[1] if len(rel) > 2 else '',
-        'kind': 'video' if v else 'audio', 'duration': float(fmt.get('duration', 0) or 0),
-        'fps': fps(v) if v else None, 'width': (v or {}).get('width'), 'height': (v or {}).get('height'),
-        'timecode': tags.get('timecode'), 'creation_time': tags.get('creation_time'),
-        'audio_streams': sum(1 for s in st if s.get('codec_type') == 'audio')})
-Path(sys.argv[2]).write_text(json.dumps(out, indent=1, ensure_ascii=False))
-print(len(out), 'fichiers')
-```
+## 4. Transcription
 
-Résume au monteur : nombre de clips par section et par caméra, durée totale, cadences trouvées (25p, 50p, 100p).
+`python3 _BSW/scripts/transcribe.py <mariage> --model small` → `_BSW/transcripts.json` (reprend où il
+s'est arrêté). Repère : vœux, consentements, discours, phrases fortes des témoignages, rires,
+applaudissements. Les segments marqués `doute` sont à vérifier à l'oreille par le monteur.
 
-## 3. Planches d'images (pour juger les plans)
+## 5. Rythme des musiques
 
-Écris `_BSW/thumbs.py` puis lance `python3 _BSW/thumbs.py <dossier>/_BSW/inventory.json <dossier>/_BSW/thumbs`.
+`python3 _BSW/scripts/beats.py <mariage>` → `_BSW/music.json` : tempo, temps, premiers temps de mesure,
+énergie, moment le plus fort (climax). Sers-t'en pour placer les parties du film : le climax du morceau
+tombe sur le moment le plus fort de la section (entrée, baiser, première danse…).
 
-```python
-import json, subprocess, sys
-from pathlib import Path
-from PIL import Image, ImageDraw
-inv = [c for c in json.loads(Path(sys.argv[1]).read_text()) if c['kind'] == 'video']
-out = Path(sys.argv[2]); out.mkdir(parents=True, exist_ok=True)
-index = {}
-for i, c in enumerate(inv):
-    t = out / f'{i:04d}.jpg'
-    if not t.exists():
-        subprocess.run(['ffmpeg', '-v', 'error', '-y', '-ss', str(max(c['duration'] / 2, 0)), '-i', c['file'], '-frames:v', '1', '-vf', 'scale=320:-2', str(t)])
-    index[i] = c['file']
-Path(out / 'index.json').write_text(json.dumps(index, indent=1, ensure_ascii=False))
-ids = sorted(index); W, H, COLS = 320, 180, 5
-for s in range(0, len(ids), 20):
-    chunk = ids[s:s + 20]; rows = (len(chunk) + COLS - 1) // COLS
-    sheet = Image.new('RGB', (W * COLS, (H + 18) * rows), 'black'); d = ImageDraw.Draw(sheet)
-    for k, i in enumerate(chunk):
-        x, y = (k % COLS) * W, (k // COLS) * (H + 18)
-        try:
-            im = Image.open(out / f'{i:04d}.jpg'); im.thumbnail((W, H)); sheet.paste(im, (x, y + 18))
-        except Exception:
-            pass
-        d.text((x + 4, y + 2), f'#{i}', fill='yellow')
-    sheet.save(out / f'planche_{s // 20:03d}.jpg')
-print(len(ids), 'vignettes')
-```
+## 6. Construire l'histoire et le plan de montage
 
-Regarde les planches. Les images sont en **S-Log3** : elles paraissent grises et peu contrastées, c'est normal. Juge surtout le flou, le bougé, le cadrage, les visages et les sur/sous-expositions marquées.
+Lis `references/montage-mariage.md` et `references/format-plan.md`, puis écris `_BSW/plan.json` à partir
+de l'inventaire, des fiches de plans, des transcriptions, des musiques et des réponses du monteur.
+N'invente jamais une séquence absente des rushs. Pour chaque moment clé, garde en note une alternative.
 
-## 4. Transcription des prises de parole
+Avant de compiler, présente au monteur un **plan narratif** court (sections, durée, intention, moments
+retenus, musiques) et ajuste selon ses remarques.
 
-Écris `_BSW/transcribe.py` puis lance `python3 _BSW/transcribe.py <dossier>/_BSW/inventory.json <dossier>/_BSW/transcripts.json small` (ou `medium`). Le script reprend là où il s'est arrêté si on le relance.
+## 7. Vérifier et compiler (obligatoire avant DaVinci)
 
-```python
-import json, os, subprocess, sys, tempfile
-from pathlib import Path
-from faster_whisper import WhisperModel
-inv = json.loads(Path(sys.argv[1]).read_text()); outp = Path(sys.argv[2])
-model = sys.argv[3] if len(sys.argv) > 3 else 'small'
-SPEECH = {'02_MAIRIE', '03_CEREMONIE', '04_RECEPTION', '05_TEMOIGNAGES', '07_SON'}
-done = json.loads(outp.read_text()) if outp.exists() else {}
-m = WhisperModel(model, device='cpu', compute_type='int8')
-for c in inv:
-    if c['section'] not in SPEECH or c['file'] in done:
-        continue
-    if c['kind'] == 'video' and ((c['fps'] or 0) > 30 or not c['audio_streams']):
-        continue
-    fd, wav = tempfile.mkstemp(suffix='.wav'); os.close(fd)
-    try:
-        subprocess.run(['ffmpeg', '-v', 'error', '-y', '-i', c['file'], '-vn', '-ac', '1', '-ar', '16000', wav], check=True)
-        segs, _ = m.transcribe(wav, language='fr', vad_filter=True, beam_size=5,
-                               initial_prompt='Mariage, mairie, pasteur, bénédiction, alliances, discours, témoignages, les mariés.')
-        done[c['file']] = [{'start': round(s.start, 2), 'end': round(s.end, 2), 'text': s.text.strip()} for s in segs]
-    finally:
-        os.remove(wav)
-    outp.write_text(json.dumps(done, indent=1, ensure_ascii=False)); print('ok', c['file'])
-```
+1. `python3 _BSW/scripts/plan_tools.py check <mariage>` : fichiers, in/out, durées, paroles coupées,
+   passages réutilisés.
+2. S'il signale des coupes en pleine parole : `plan_tools.py fix <mariage>` élargit le plan jusqu'à la
+   phrase entière (l'ancien plan est sauvegardé), puis recontrôle.
+3. `python3 _BSW/scripts/plan_tools.py compile <mariage>` : calcule chaque placement à l'image près, cale
+   les coupes des sections `rhythm: "music"` sur les temps de la musique, détecte les chevauchements
+   (DaVinci les abandonnerait sans prévenir), écrit `_BSW/edl.json` et `_BSW/edl_resume.md`.
+4. Montre `edl_resume.md` au monteur et **attends sa validation**. Ne passe à l'étape 8 qu'après un
+   « oui » explicite.
 
-Les clips en 50p/100p ne sont pas transcrits : ce sont des ralentis sans parole utile.
+## 8. Créer l'ébauche dans DaVinci
 
-## 5. Construire le plan de montage (c'est ton travail de monteur)
+1. Essai à blanc : `python3 _BSW/scripts/build_timeline.py <mariage> --dry-run`.
+2. Puis : `python3 _BSW/scripts/build_timeline.py <mariage>` (options : `--lut "<LUT>"` si mode LUT,
+   `--no-stabilize`, `--no-transitions`).
 
-À partir de l'inventaire, des planches, des transcriptions et des réponses du monteur, écris `_BSW/plan.json`.
+Le script : enregistre le projet ouvert (ou s'arrête s'il ne peut pas), crée un **nouveau** projet
+25 i/s UHD, règle la gestion couleur (S-Gamut3.Cine/S-Log3 → DaVinci Wide Gamut → Rec.709 Gamma 2.4) ou
+pose la LUT, range les rushs dans des chutiers par section, conforme les 50p/100p en ralentis (50 % /
+25 %), place les plans (V1 histoire, V2+ illustrations), les paroles (A1), le son table (A2), les
+musiques (A3/A4) avec leurs fondus, pose les marqueurs de sections et des marqueurs **Sand** sur les
+premiers temps, stabilise les plans signalés, crée un groupe couleur par caméra, ajoute un fondu
+d'ouverture/fin et des fondus enchaînés entre sections (21.1+), relit tout et enregistre.
 
-### Modèle de film validé (total visé ≈ 15:00)
+Lis ensuite `_BSW/build_log.json` et dis au monteur, sans enjoliver, ce qui a marché et ce qui reste à
+faire à la main.
 
-| Section | Dossiers sources | Durée cible | Couleur du marqueur |
-|---|---|---|---|
-| Ouverture | meilleurs moments de tout le mariage | 0:45 | Blue |
-| Préparatifs | 01_PREPARATIFS, 06_PLANS_DE_COUPE | 1:30 | Cyan |
-| Mairie | 02_MAIRIE | 1:30 | Green |
-| Cérémonie | 03_CEREMONIE | 3:30 | Yellow |
-| Témoignages | 05_TEMOIGNAGES | 2:30 | Purple |
-| Réception | 04_RECEPTION | 4:00 | Pink |
-| Final | moment émotion + générique | 1:15 | Red |
+## 9. Contrôle qualité et rapport
 
-S'il n'y a pas de mairie (ou une autre section), redistribue son temps. On peut dépasser légèrement 15 min **seulement** si la matière est forte et sert l'émotion.
+Suis `references/controle-qualite.md`, puis écris `_BSW/rapport_BSW.md` et résume-le au monteur :
+durées par section et totale ; paroles gardées entières ; témoignages et invités retenus ; musiques et
+points de synchro ; plans stabilisés ou à remplacer ; plans sous/sur-exposés à reprendre en
+étalonnage ; tout ce qui a échoué ou reste à faire à la main ; temps passé par étape.
 
-### Règles de sélection (validées par l'équipe)
+Limites actuelles à rappeler : pas de multicam automatique ; le son de `07_SON/` n'est pas synchronisé
+automatiquement (utiliser la synchro audio de DaVinci) ; pas de titres ; teaser, reels et version 3 min
+à faire séparément ; l'étalonnage créatif (look) reste au monteur.
 
-- La caméra **master** passe en priorité.
-- Un bon plan : bien exposé, pertinent, net, stable, visage visible.
-- Si aucun plan n'est bon mais que la parole est importante : garde la parole (piste 1) et illustre avec un autre plan en piste 2 jusqu'à ce que l'image redevienne bonne.
-- **Jamais coupés** : prises de parole des mariés à la mairie, échange des vœux. Garde aussi le moment demandé par le monteur et la prise de parole voulue par les mariés.
-- **Resserrés** : inserts, émotion, déco, danses, réjouissances.
-- Témoignages : une phrase forte par personne (au moins 5 personnes si possible).
-- Montre les invités venus de loin et les éléments surprise (danse, réactions, accolades), même sans prise de parole.
-- Les clips en 100p sont des **ralentis** (lus à 25 %) : utilise-les pour danses, déco, tenues, détails. Les clips 50p sont lus à 50 %. Choisis des passages courts : 2 s de source 100p = 8 s à l'écran.
-- Évite de réutiliser deux fois le même passage.
-- Commence l'Ouverture par une phrase forte (vœux, témoignage) sur des ralentis.
-
-### Format de plan.json
-
-```json
-{
-  "project_name": "BSW_2026-12-16_NomMaries",
-  "timeline_name": "BSW_ebauche_v0.1",
-  "resolution": [3840, 2160],
-  "sections": [
-    {"name": "Ouverture", "color": "Blue", "clips": [
-      {"file": "/chemin/absolu/C0012.MP4", "in": 12.5, "out": 18.0, "track": 1, "why": "vœux de la mariée"},
-      {"file": "/chemin/absolu/C0044.MP4", "in": 3.0, "out": 5.0, "track": 2, "at": 1.0, "why": "ralenti danse pour illustrer"}
-    ]}
-  ],
-  "music": "proposition de style ou titres",
-  "notes_monteur": ["points d'attention"]
-}
-```
-
-- `in` / `out` : secondes dans le fichier source, à sa cadence d'origine.
-- `track: 1` = image + son, mis bout à bout. `track: 2` = image seule par-dessus, placée à `at` secondes du début de la section.
-- Vérifie la durée : pour un clip 100p, durée à l'écran = (out − in) × 4 ; 50p = × 2 ; 25p = × 1.
-
-Montre au monteur la liste des sections avec leurs durées et les moments choisis, et demande son accord avant l'étape 6.
-
-## 6. Créer la timeline dans DaVinci
-
-Cherche un LUT de conversion Sony S-Log3 → Rec.709 dans le dossier LUT de DaVinci (Mac : `/Library/Application Support/Blackmagic Design/DaVinci Resolve/LUT`, Windows : `%PROGRAMDATA%\Blackmagic Design\DaVinci Resolve\Support\LUT`), par exemple un fichier `.cube` contenant `SLog3` et `709` dans son nom. Si tu n'en trouves pas, demande au monteur le chemin du LUT maison.
-
-Écris `_BSW/build_timeline.py` puis lance `python3 _BSW/build_timeline.py <dossier>/_BSW/plan.json "<chemin_du_lut>"`.
-
-```python
-import json, os, platform, sys
-from pathlib import Path
-
-def load_resolve():
-    sysname = platform.system()
-    if sysname == 'Darwin':
-        api = '/Library/Application Support/Blackmagic Design/DaVinci Resolve/Developer/Scripting'
-        lib = '/Applications/DaVinci Resolve/DaVinci Resolve.app/Contents/Libraries/Fusion/fusionscript.so'
-    elif sysname == 'Windows':
-        api = os.path.expandvars(r'%PROGRAMDATA%\Blackmagic Design\DaVinci Resolve\Support\Developer\Scripting')
-        lib = r'C:\Program Files\Blackmagic Design\DaVinci Resolve\fusionscript.dll'
-    else:
-        api, lib = '/opt/resolve/Developer/Scripting', '/opt/resolve/libs/Fusion/fusionscript.so'
-    os.environ.setdefault('RESOLVE_SCRIPT_API', api); os.environ.setdefault('RESOLVE_SCRIPT_LIB', lib)
-    sys.path.append(os.path.join(api, 'Modules'))
-    import DaVinciResolveScript as dvr
-    r = dvr.scriptapp('Resolve')
-    if not r:
-        sys.exit('DaVinci ne répond pas : ouvre DaVinci Resolve Studio et règle Préférences > Général > External scripting using = Local.')
-    return r
-
-plan = json.loads(Path(sys.argv[1]).read_text())
-lut = sys.argv[2] if len(sys.argv) > 2 else ''
-FPS = 25
-resolve = load_resolve(); pm = resolve.GetProjectManager()
-base = plan['project_name']; proj = pm.CreateProject(base); n = 2
-while not proj:
-    proj = pm.CreateProject(f'{base}_{n}'); n += 1
-for k, v in {'timelineFrameRate': str(FPS), 'timelinePlaybackFrameRate': str(FPS),
-             'timelineResolutionWidth': str(plan.get('resolution', [3840, 2160])[0]),
-             'timelineResolutionHeight': str(plan.get('resolution', [3840, 2160])[1])}.items():
-    proj.SetSetting(k, v)
-mp = proj.GetMediaPool()
-files = sorted({c['file'] for s in plan['sections'] for c in s['clips']})
-items = mp.ImportMedia(files) or []
-by_path, native = {}, {}
-for it in items:
-    p = it.GetClipProperty('File Path'); by_path[p] = it
-    try:
-        f = float(it.GetClipProperty('FPS'))
-    except (TypeError, ValueError):
-        f = FPS
-    native[p] = f
-    if f > FPS + 1:
-        it.SetClipProperty('FPS', str(FPS))  # 100p -> 25 %, 50p -> 50 %
-tl = mp.CreateEmptyTimeline(plan.get('timeline_name', 'BSW_ebauche'))
-proj.SetCurrentTimeline(tl)
-t0 = tl.GetStartFrame(); rec = 0; problems = []
-for sec in plan['sections']:
-    sec_start = rec
-    for c in sec['clips']:
-        it = by_path.get(c['file'])
-        if not it:
-            problems.append('introuvable : ' + c['file']); continue
-        nf = native.get(c['file'], FPS)
-        s, e = int(round(c['in'] * nf)), int(round(c['out'] * nf))
-        if e <= s:
-            problems.append('in/out invalides : ' + c['file']); continue
-        if c.get('track', 1) == 1:
-            info = {'mediaPoolItem': it, 'startFrame': s, 'endFrame': e, 'recordFrame': t0 + rec, 'trackIndex': 1}
-            rec += e - s
-        else:
-            if tl.GetTrackCount('video') < c['track']:
-                tl.AddTrack('video')
-            info = {'mediaPoolItem': it, 'startFrame': s, 'endFrame': e, 'mediaType': 1,
-                    'recordFrame': t0 + sec_start + int(round(c.get('at', 0) * FPS)), 'trackIndex': c['track']}
-        res = mp.AppendToTimeline([info]) or []
-        if not res:
-            problems.append('non placé : ' + c['file'])
-        for ti in res:
-            if lut:
-                try:
-                    ti.SetLUT(1, lut)
-                except Exception:
-                    pass
-    if rec > sec_start:
-        tl.AddMarker(sec_start, sec.get('color', 'Blue'), sec['name'], sec.get('note', ''), rec - sec_start)
-pm.SaveProject()
-m, s = divmod(rec // FPS, 60)
-print(f'Timeline créée : {m} min {s:02d} s')
-for p in problems:
-    print('PROBLÈME :', p)
-```
-
-Si `AppendToTimeline` refuse `recordFrame` ou `trackIndex` (version de l'API), relance en mettant les clips de piste 1 bout à bout sans ces clés, et note les plans de piste 2 dans le rapport au lieu de les placer.
-
-## 7. Rapport final
-
-Écris `_BSW/rapport_BSW.md` et résume-le au monteur :
-
-- durée de la timeline par section et totale ;
-- moments gardés en entier (vœux, mairie, demandes des mariés et du monteur) ;
-- témoignages et invités venus de loin retenus ;
-- proposition de musique ;
-- ce qui manquait (sections vides, son séparé non synchronisé, problèmes de l'étape 6) ;
-- temps pris par chaque étape.
-
-Limites de la v0.1 à rappeler au monteur : le son séparé de `07_SON/` n'est pas encore synchronisé automatiquement (utiliser la synchro audio de DaVinci), pas de multicam, pas d'effets ni de transitions maison, pas de teaser ni de reels.
-
-Enfin, demande au monteur sa note de l'ébauche (1 à 5) et ses remarques. Si Notion est connecté, propose d'ajouter une ligne dans le « Journal du skill » et une ligne par remarque dans « Retours et améliorations » (projet Studio Bethel).
+Enfin, demande au monteur une note de l'ébauche (1 à 5) et ses remarques, et propose de les consigner
+(Notion : « Journal du skill » et « Retours et améliorations » du projet Studio Bethel, s'il est connecté).
